@@ -28,6 +28,7 @@ SCREEN_WORKERS = 40
 # Vietlott chan IP datacenter nuoc ngoai (IP cua GitHub Actions nam trong so do),
 # nen uu tien proxy VN; proxy nuoc khac chi la phuong an cuoi.
 PREFERRED_COUNTRY = "VN"
+PREFERRED_COUNTRY_NAME = "Vietnam"
 
 # Moi proxy chet ton toi TIMEOUT giay. Danh sach co ~300 proxy, neu thu het
 # thi mot lan crawl co the keo dai hang gio -> bat buoc phai gioi han.
@@ -121,10 +122,14 @@ def _find_proxy_table(tables: List[pd.DataFrame]) -> pd.DataFrame:
     proxy day du, va 2 cot 'IP Address' / 'Port' da bi gop thanh mot cot 'IP:Port'.
     Vi vay tim bang theo TEN COT thay vi hardcode index [0] nhu truoc.
     """
+    # Site nay doi layout lien tuc: 2024 co 'IP Address'+'Port'+'Code',
+    # 11/2026 gop thanh 'IP:Port', 12/2026 bo luon cot 'Code' chi con 'Country'.
+    # Vi vay chi doi hoi cot dia chi, con cot quoc gia nhan ca 2 ten.
     for table in tables:
         cols = set(table.columns)
         has_address = ({"IP Address", "Port"} <= cols) or ("IP:Port" in cols)
-        if has_address and "Code" in cols:
+        has_country = ("Code" in cols) or ("Country" in cols)
+        if has_address and has_country:
             return table
 
     raise ValueError(
@@ -140,7 +145,12 @@ def _source_free_proxy_list() -> List[str]:
     )
     resp.raise_for_status()
     table = _find_proxy_table(pd.read_html(StringIO(resp.text)))
-    table = table[table["Code"] == PREFERRED_COUNTRY]
+    if "Code" in table.columns:
+        table = table[table["Code"] == PREFERRED_COUNTRY]
+    else:
+        # layout 12/2026 bo cot ma nuoc, chi con ten day du ("Vietnam")
+        country = table["Country"].astype(str).str.strip().str.lower()
+        table = table[country == PREFERRED_COUNTRY_NAME.lower()]
 
     out = []
     for _, row in table.iterrows():
@@ -265,6 +275,8 @@ def fetch_wrapper(
     org_body: dict,
     process_result_fn: Callable,
     cookies: dict,
+    method: str = "post",
+    response_kind: str = "json",
 ):
     """
     return a fn to fetch data for a set of params and body
@@ -326,15 +338,25 @@ def fetch_wrapper(
                     proxy = None if str_proxy == DIRECT else {"http": str_proxy, "https": str_proxy}
 
                     try:
-                        res = requests.post(
-                            url,
-                            json=body,
-                            params=params,
-                            headers=_headers,
-                            cookies=cookies,
-                            timeout=(CONNECT_TIMEOUT, TIMEOUT),
-                            proxies=proxy,
-                        )
+                        if method == "get":
+                            res = requests.get(
+                                url,
+                                params=params,
+                                headers=_headers,
+                                cookies=cookies,
+                                timeout=(CONNECT_TIMEOUT, TIMEOUT),
+                                proxies=proxy,
+                            )
+                        else:
+                            res = requests.post(
+                                url,
+                                json=body,
+                                params=params,
+                                headers=_headers,
+                                cookies=cookies,
+                                timeout=(CONNECT_TIMEOUT, TIMEOUT),
+                                proxies=proxy,
+                            )
 
                         if not res.ok:
                             if _looks_blocked(res.text):
@@ -356,7 +378,8 @@ def fetch_wrapper(
                             continue
 
                         try:
-                            result = process_result_fn(params, body, res.json(), task_data)
+                            payload = res.text if response_kind == "text" else res.json()
+                            result = process_result_fn(params, body, payload, task_data)
                             results.append(result)
                             if str_proxy == DIRECT:
                                 logger.info(

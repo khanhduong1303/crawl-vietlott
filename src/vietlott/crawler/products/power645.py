@@ -4,7 +4,8 @@ from vietlott.crawler.schema.requests import RequestPower655
 
 class ProductPower645(ProductPower655):
     name = "power_645"
-    url = "https://vietlott.vn/ajaxpro/Vietlott.PlugIn.WebParts.Game645CompareWebPart,Vietlott.PlugIn.WebParts.ashx"
+    # Vietlott goi san pham nay la "Mega 6/45"
+    url = "https://vietlott.vn/vi/san-pham/mega-6-45/ket-qua.html"
 
     # don't know why ArrayNumbers in 645 needs to be len 6 instead of 5 like in 655
     org_body = RequestPower655(

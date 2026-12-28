@@ -33,3 +33,15 @@ headers = {
 }
 
 TIMEOUT = 20
+
+# Tu 12/2026 Vietlott bo endpoint ajaxpro, ket qua nam o trang HTML thuong
+# (/vi/san-pham/<slug>/ket-qua.html) -> dung header giong trinh duyet,
+# khong con X-AjaxPro-Method hay Content-Type: text/plain nua.
+html_headers = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:109.0) Gecko/20100101 Firefox/117.0",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "Upgrade-Insecure-Requests": "1",
+}

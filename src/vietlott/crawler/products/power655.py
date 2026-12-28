@@ -1,4 +1,5 @@
 import math
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -18,7 +19,11 @@ from vietlott.crawler.schema.requests import RequestPower655, ORenderInfoCls
 
 class ProductPower655(BaseProduct):
     name = "power_655"
-    url = "https://vietlott.vn/ajaxpro/Vietlott.PlugIn.WebParts.Game655CompareWebPart,Vietlott.PlugIn.WebParts.ashx"
+    # 12/2026: Vietlott lam lai website, endpoint ajaxpro cu tra 404.
+    # Ket qua gio nam o trang HTML thuong, phan trang bang ?page=N (1-based).
+    url = "https://vietlott.vn/vi/san-pham/power-6-55/ket-qua.html"
+    http_method = "get"
+    has_page_field = True  # 535 khong luu cot "page"
     page_to_run = 1  # roll every 2 days
 
     stored_data_dtype = {
@@ -62,33 +67,61 @@ class ProductPower655(BaseProduct):
     def __init__(self):
         super(ProductPower655, self).__init__()
 
-    def process_result(self, params, body, res_json, task_data) -> List[Dict]:
+    @staticmethod
+    def parse_result_page(html: str, page_index: int, has_page_field: bool = True) -> List[Dict]:
         """
-        process 645/655 result
-        :param params:
-        :param body:
-        :param res_json:
-        :param task_data:
-        :return: list of dict data {date, id, result, page, process_time}
+        Doc bang ket qua tren trang moi. Cau truc giong nhau o ca 3 san pham:
+
+            <th scope="row"><span class="mg-kq__id">
+                <span class="mg-kq__lbl">Ky QSMT: </span>#01442</span></th>
+            <td>Thu 7, Ngay 26.12.2026</td>
+            <td><span class="mg-ball">07</span>...<span class="mg-ball mg-ball--sp">46</span></td>
+
+        So dac biet mang them class mg-ball--sp va luon dung cuoi, nen cu lay
+        span.mg-ball theo thu tu DOM la ra dung thu tu da luu trong data/.
         """
-        soup = BeautifulSoup(res_json.get("value", {}).get("HtmlContent"), "lxml")
+        soup = BeautifulSoup(html, "lxml")
         data = []
-        for i, tr in enumerate(soup.select("table tr")):
-            if i == 0:
-                continue
+
+        for tr in soup.select("table tr"):
+            id_el = tr.select_one(".mg-kq__id")
+            balls = tr.select("span.mg-ball")
             tds = tr.find_all("td")
-            row = {}
+            if id_el is None or not balls or not tds:
+                continue  # dong tieu de
 
-            row["date"] = datetime.strptime(tds[0].text, "%d/%m/%Y").strftime("%Y-%m-%d")
-            row["id"] = tds[1].text
+            label = id_el.select_one(".mg-kq__lbl")
+            draw_id = id_el.get_text()
+            if label is not None:
+                draw_id = draw_id.replace(label.get_text(), "")
+            draw_id = draw_id.strip().lstrip("#").strip()
 
-            # last number of special
-            row["result"] = [int(span.text) for span in tds[2].find_all("span") if span.text.strip() != "|"]
-            row["page"] = body.get("PageIndex", -1)
+            # ngay nam lan trong "Thu 7, Ngay 26.12.2026" hoac "Chu nhat, Ngay 27.12.2026  21h00"
+            matched = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", tds[0].get_text())
+            if not draw_id or matched is None:
+                continue
+
+            row = {
+                "date": datetime(
+                    int(matched.group(3)), int(matched.group(2)), int(matched.group(1))
+                ).strftime("%Y-%m-%d"),
+                "id": draw_id,
+                "result": [int(ball.get_text().strip()) for ball in balls],
+            }
+            if has_page_field:
+                row["page"] = page_index
             row["process_time"] = datetime.now().isoformat()
 
             data.append(row)
+
         return data
+
+    def process_result(self, params, body, res_text, task_data) -> List[Dict]:
+        """
+        :param res_text: HTML cua trang ket qua (truoc day la JSON cua ajaxpro)
+        :return: list of dict data {date, id, result, page, process_time}
+        """
+        return self.parse_result_page(res_text, body.get("PageIndex", -1), self.has_page_field)
 
     def crawl(self, run_date_str: str, index_from: int = 0, index_to: int = 1):
         """
@@ -114,7 +147,8 @@ class ProductPower655(BaseProduct):
                 {
                     "task_id": i,
                     "task_data": {
-                        "params": {},
+                        # trang moi dung ?page=N, 1-based; PageIndex giu lai cho cot "page"
+                        "params": {} if i == 0 else {"page": i + 1},
                         "body": {"PageIndex": i},
                         "run_date_str": run_date_str,
                     },
@@ -129,11 +163,13 @@ class ProductPower655(BaseProduct):
         )
         fetch_fn = fetch.fetch_wrapper(
             self.url,
-            requests_config.headers,
+            requests_config.html_headers,
             self.org_params,
             cattrs.unstructure(self.org_body),
             self.process_result,
             self.cookies,
+            method=self.http_method,
+            response_kind="text",
         )
 
         fetch.reset_failures()

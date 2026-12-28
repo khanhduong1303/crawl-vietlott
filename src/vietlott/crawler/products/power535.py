@@ -1,15 +1,14 @@
-from datetime import datetime
-from typing import Dict, List
-
-from bs4 import BeautifulSoup
-
 from vietlott.crawler.products.power655 import ProductPower655
 from vietlott.crawler.schema.requests import RequestPower535
 
 
 class ProductPower535(ProductPower655):
     name = "power_535"
-    url = "https://vietlott.vn/ajaxpro/Vietlott.PlugIn.WebParts.Game535CompareWebPart,Vietlott.PlugIn.WebParts.ashx"
+    # Vietlott goi san pham nay la "Lotto 5/35"
+    url = "https://vietlott.vn/vi/san-pham/lotto-5-35/ket-qua.html"
+
+    # du lieu da luu cua 535 khong co cot "page"
+    has_page_field = False
 
     stored_data_dtype = {
         "date": str,
@@ -27,32 +26,3 @@ class ProductPower535(ProductPower655):
         CheckMulti=False,
         PageIndex=0,
     )
-
-    def process_result(self, params, body, res_json, task_data) -> List[Dict]:
-        """
-        process 5/35 (power_535) result
-        return list of dicts with keys: date, id, result, process_time
-        """
-        soup = BeautifulSoup(res_json.get("value", {}).get("HtmlContent"), "lxml")
-        data = []
-        for i, tr in enumerate(soup.select("table tr")):
-            if i == 0:
-                continue
-            tds = tr.find_all("td")
-            if not tds:
-                continue
-
-            row = {}
-            # date in first column, id in second like other products
-            try:
-                row["date"] = datetime.strptime(tds[0].text.strip(), "%d/%m/%Y").strftime("%Y-%m-%d")
-            except Exception:
-                # skip rows with unexpected format
-                continue
-            row["id"] = tds[1].text.strip()
-            # numbers are in the following td, collect span texts
-            row["result"] = [int(span.text) for span in tds[2].find_all("span") if span.text.strip() != "|"]
-            row["process_time"] = datetime.now().isoformat()
-
-            data.append(row)
-        return data
